@@ -23,6 +23,11 @@ jobs:
         run: |
           export CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
           export SUITE_VERSION="1.0.$GITHUB_RUN_NUMBER"
+          # The sae editor is written in Rust: build it for the phone.
+          rustup target add aarch64-linux-android
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC" cargo build --release --locked \
+            --target aarch64-linux-android --manifest-path distro/packages/sa-editor/sae/Cargo.toml
+          export SAE_BIN="$PWD/distro/packages/sa-editor/sae/target/aarch64-linux-android/release/sae"
           python3 suite-build/build_debs.py tools-repo/suite debs
       - name: Publish to the apt repository
         run: |

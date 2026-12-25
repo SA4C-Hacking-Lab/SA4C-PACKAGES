@@ -112,6 +112,18 @@ def zsh_package():
         deb(work, "sa4c-zsh", "SA4C smart shell: zsh with suggestions and highlighting", ["zsh"])
 
 
+def editor_package():
+    """sa4c-editor: the sae code editor, cross-compiled beforehand (SAE_BIN)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp)
+        os.chmod(work, 0o755)
+        target = work / PREFIX.lstrip("/") / "bin/sae"
+        target.parent.mkdir(parents=True)
+        shutil.copy(os.environ["SAE_BIN"], target)
+        target.chmod(0o755)
+        deb(work, "sa4c-editor", "SA Editor (sae): terminal code editor", [], "aarch64")
+
+
 zsh_package()
 tools = json.loads((suite / "catalog.json").read_text())
 commands, groups = set(), {}
@@ -133,6 +145,8 @@ for category, names in groups.items():
 with tempfile.TemporaryDirectory() as tmp:
     os.chmod(tmp, 0o755)
     deb(pathlib.Path(tmp), "sa4c-suite", "The whole SA4C tool suite",
-        [f"sa4c-cat-{c}" for c in sorted(groups)])
+        [f"sa4c-cat-{c}" for c in sorted(groups)] + (["sa4c-editor"] if os.environ.get("SAE_BIN") else []))
+if os.environ.get("SAE_BIN"):
+    editor_package()
 (out / "commands.txt").write_text("\n".join(sorted(commands)) + "\n")
 print(f"{len(commands)} tools, {len(groups)} categories")

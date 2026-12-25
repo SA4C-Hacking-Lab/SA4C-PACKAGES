@@ -8,7 +8,7 @@ on:
       packages:
         description: 'Packages to build, in order of priority. Clear the box only to rebuild the base bootstrap.'
         required: false
-        default: 'zsh tree htop ncdu jq zip rsync socat netcat-openbsd whois iproute2 traceroute which mandoc ripgrep fd bat fzf micro screen lynx w3m aria2 gh proot php cmake golang libllvm nodejs-lts rust ffmpeg'
+        default: 'zsh nodejs-lts rust ffmpeg'
 
 permissions:
   contents: write
@@ -129,7 +129,10 @@ jobs:
               if [ "$left" -lt 300 ]; then left_over+=("$p"); continue; fi
               echo "=== $p ($((left / 60)) minutes left) ==="
               rc=0
-              timeout -k 60 "$left" ./scripts/run-docker.sh ./build-package.sh -a aarch64 "$p" || rc=$?
+              set +e
+              timeout -k 60 "$left" ./scripts/run-docker.sh ./build-package.sh -a aarch64 "$p" 2>&1 | tee "$RUNNER_TEMP/build-$p.log"
+              rc=${PIPESTATUS[0]}
+              set -e
               if [ "$rc" = 0 ]; then
                 built+=("$p")
               elif [ "$SECONDS" -ge "$((end - 30))" ]; then
@@ -137,6 +140,10 @@ jobs:
                 docker restart -t 10 termux-package-builder || true
               else
                 failed+=("$p")
+                # Annotations are readable on the run page without opening the long log.
+                msg=$( { grep -iE 'error|fail|not found' "$RUNNER_TEMP/build-$p.log" | tail -n 8; tail -n 8 "$RUNNER_TEMP/build-$p.log"; } | tr -d '\r' | cut -c1-200)
+                msg=${msg//'%'/%25}
+                echo "::error title=Why $p failed::${msg//$'\n'/%0A}"
               fi
             done
             {
