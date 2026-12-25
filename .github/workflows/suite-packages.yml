@@ -31,8 +31,8 @@ jobs:
           grep -q '^python_' old.txt || echo "::warning::python is not in the repository yet. Run 'Build SA4C native runtime packages' with packages=python."
           mkdir repo
           if grep -v '^sa4c-' old.txt | grep -q '\.deb$'; then
-            gh release download "$TAG" -p '*.deb' -D repo
-            rm -f repo/sa4c-*.deb
+            { grep -v '^sa4c-' old.txt | grep '\.deb$' || true; } |
+              xargs -r -P 8 -I{} curl -sSfL --retry 5 -o repo/{} "https://github.com/$GH_REPO/releases/download/$TAG/{}"
           fi
           cp debs/*.deb repo/
           upload() {
@@ -42,11 +42,11 @@ jobs:
             done
             return 1
           }
+          # Remove the previous suite first, so that the release never holds two copies (limit: 1000 files).
+          { grep '^sa4c-.*\.deb$' old.txt || true; } | while read -r name; do
+            gh release delete-asset "$TAG" "$name" -y
+          done
           files=(debs/*.deb)
           for ((i = 0; i < ${#files[@]}; i += 30)); do upload "${files[@]:i:30}"; done
           (cd repo && dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -9kf Packages)
           upload repo/Packages repo/Packages.gz
-          # Remove suite packages from earlier runs.
-          (grep '^sa4c-.*\.deb$' old.txt || true) | while read -r name; do
-            [ -f "debs/$name" ] || gh release delete-asset "$TAG" "$name" -y
-          done

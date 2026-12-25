@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turn every tool in SA4C-TOOLS/suite into a .deb for the app's native apt.
 Usage: build_debs.py <suite dir> <output dir>   (bytefreq needs $CC for aarch64)"""
-import json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, tarfile, tempfile, urllib.request
 
 PREFIX = "/data/data/com.sa4c.liton/files/usr"
 VERSION = os.environ.get("SUITE_VERSION", "1.0.0")
@@ -80,6 +80,39 @@ def package(tool, work):
     return cmd, ["python"], "all"
 
 
+# Pinned releases of the two zsh plugins, checked by SHA-256.
+ZSH_PLUGINS = [
+    ("zsh-autosuggestions", "v0.7.1", "0df7affff21cd87ed298e6a3970ed08a1dd66a6efa676454ee5b091ad503badf"),
+    ("zsh-syntax-highlighting", "0.8.0", "5981c19ebaab027e356fe1ee5284f7a021b89d4405cc53dc84b476c3aee9cc32"),
+]
+
+
+def zsh_package():
+    """sa4c-zsh: the smart shell the app switches to once it is installed."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = pathlib.Path(tmp)
+        os.chmod(work, 0o755)
+        share = work / PREFIX.lstrip("/") / "share/sa4c-zsh"
+        share.mkdir(parents=True)
+        for plugin, tag, digest in ZSH_PLUGINS:
+            url = f"https://codeload.github.com/zsh-users/{plugin}/tar.gz/refs/tags/{tag}"
+            data = urllib.request.urlopen(url, timeout=120).read()
+            if hashlib.sha256(data).hexdigest() != digest:
+                sys.exit(f"{plugin}: checksum mismatch")
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                archive.extractall(work.parent / f"{work.name}-src", filter="data")
+            source = next((work.parent / f"{work.name}-src").glob(f"{plugin}-*"))
+            shutil.copytree(source, share / plugin,
+                            ignore=shutil.ignore_patterns(".github", "spec", "tests", "test-data", "docs"))
+        shutil.rmtree(work.parent / f"{work.name}-src")
+        config = work / PREFIX.lstrip("/") / "etc/sa4c.zshrc"
+        config.parent.mkdir(parents=True)
+        text = (pathlib.Path(__file__).parent / "sa4c.zshrc").read_text()
+        config.write_text(text.replace("${SA4C_ZSH_DIR}", f"{PREFIX}/share/sa4c-zsh"))
+        deb(work, "sa4c-zsh", "SA4C smart shell: zsh with suggestions and highlighting", ["zsh"])
+
+
+zsh_package()
 tools = json.loads((suite / "catalog.json").read_text())
 commands, groups = set(), {}
 for tool in tools:

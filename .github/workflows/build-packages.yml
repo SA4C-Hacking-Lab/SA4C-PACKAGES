@@ -3,17 +3,12 @@ name: Build SA4C native runtime packages
 # Builds the upstream package sources for this app's package name and publishes an apt repository in the
 # release "apt-aarch64". Empty "packages" builds the base bootstrap; do that first.
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - .github/workflows/build-packages.yml
   workflow_dispatch:
     inputs:
       packages:
-        description: 'Extra packages, space separated (e.g. python openjdk-17 tigervnc nethack; x11/root/game/science work too). Empty = base bootstrap'
+        description: 'Packages to build, in order of priority. Clear the box only to rebuild the base bootstrap.'
         required: false
-        default: ''
+        default: 'zsh tree htop ncdu jq zip rsync socat netcat-openbsd whois iproute2 traceroute which mandoc ripgrep fd bat fzf micro screen lynx w3m aria2 gh proot php cmake golang libllvm nodejs-lts rust ffmpeg'
 
 permissions:
   contents: write
@@ -30,7 +25,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 298 # always under 5 hours
     steps:
       - name: Fetch termux-packages
         run: |
@@ -113,7 +108,7 @@ jobs:
           }
 
       - name: Build
-        timeout-minutes: 300 # leaves time to save progress before the job limit
+        timeout-minutes: 250
         working-directory: tp
         env:
           PACKAGES: ${{ inputs.packages }}
@@ -126,7 +121,32 @@ jobs:
             build || { echo "Retrying once..."; sleep 60; build; }
           else
             [[ "$PACKAGES" =~ ^[a-z0-9+._\ -]+$ ]] || { echo "Invalid package list"; exit 1; }
-            ./scripts/run-docker.sh ./build-package.sh -a aarch64 $PACKAGES
+            # One package at a time: a failure or the time limit never loses the packages built before it.
+            end=$((SECONDS + 230 * 60))
+            built=() failed=() left_over=()
+            for p in $PACKAGES; do
+              left=$((end - SECONDS))
+              if [ "$left" -lt 300 ]; then left_over+=("$p"); continue; fi
+              echo "=== $p ($((left / 60)) minutes left) ==="
+              rc=0
+              timeout -k 60 "$left" ./scripts/run-docker.sh ./build-package.sh -a aarch64 "$p" || rc=$?
+              if [ "$rc" = 0 ]; then
+                built+=("$p")
+              elif [ "$SECONDS" -ge "$((end - 30))" ]; then
+                left_over+=("$p")
+                docker restart -t 10 termux-package-builder || true
+              else
+                failed+=("$p")
+              fi
+            done
+            {
+              echo "Built: ${built[*]:-none}"
+              echo "Failed: ${failed[*]:-none}"
+              echo "Not reached in time: ${left_over[*]:-none}"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            [ ${#failed[@]} = 0 ] || echo "::warning title=Failed packages::${failed[*]}"
+            [ ${#left_over[@]} = 0 ] || echo "::warning title=Run again for these::${left_over[*]}"
+            [ ${#built[@]} != 0 ] || exit 1
           fi
 
       - name: Rebrand app-private paths in bootstrap text payloads
@@ -241,9 +261,9 @@ jobs:
         run: |
           mkdir repo && cd repo
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "apt repository (aarch64)" --notes "Built by CI" --latest=false
-          if gh release view "$TAG" --json assets -q '.assets[].name' | grep -q '\.deb$'; then
-            gh release download "$TAG" -p '*.deb'
-          fi
+          # Plain downloads do not count against the hourly API limit.
+          gh release view "$TAG" --json assets -q '.assets[].name' | { grep '\.deb$' || true; } |
+            xargs -r -P 8 -I{} curl -sSfL --retry 5 -o {} "https://github.com/$GH_REPO/releases/download/$TAG/{}"
           upload() {
             for try in 1 2 3 4 5; do
               gh release upload "$TAG" "$@" --clobber && return 0
@@ -275,10 +295,12 @@ jobs:
           for f in new/*.deb; do
             # GitHub renames unusual characters in asset names, so the index must not contain them.
             n=$(basename "$f" | sed 's/[^A-Za-z0-9._-]/./g')
+            case "$n" in *-static_*) continue ;; esac # saves release slots (limit: 1000 files)
+            if cmp -s "$f" "$n"; then continue; fi      # already published
             mv "$f" "$n"
             upload "$n"
           done
-          rmdir new
+          rm -rf new
           dpkg-scanpackages --multiversion . /dev/null > Packages
           gzip -9kf Packages
           upload Packages Packages.gz
