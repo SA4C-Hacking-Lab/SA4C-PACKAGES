@@ -1,0 +1,52 @@
+name: Build SA4C tool suite packages
+# Turns SA4C-TOOLS/suite into .deb files and adds them to the "apt-aarch64" apt repository.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: apt-repo
+env:
+  TAG: apt-aarch64
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/SA4C-TOOLS
+          path: tools-repo
+      - name: Build packages
+        run: |
+          export CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          export SUITE_VERSION="1.0.$GITHUB_RUN_NUMBER"
+          python3 suite-build/build_debs.py tools-repo/suite debs
+      - name: Publish to the apt repository
+        run: |
+          gh release view "$TAG" >/dev/null || { echo "::error::Run the base bootstrap build first."; exit 1; }
+          gh release view "$TAG" --json assets -q '.assets[].name' > old.txt
+          grep -q '^python_' old.txt || echo "::warning::python is not in the repository yet. Run 'Build SA4C native runtime packages' with packages=python."
+          mkdir repo
+          if grep -v '^sa4c-' old.txt | grep -q '\.deb$'; then
+            gh release download "$TAG" -p '*.deb' -D repo
+            rm -f repo/sa4c-*.deb
+          fi
+          cp debs/*.deb repo/
+          upload() {
+            for try in 1 2 3 4 5; do
+              gh release upload "$TAG" "$@" --clobber && return 0
+              sleep $((try * 30))
+            done
+            return 1
+          }
+          files=(debs/*.deb)
+          for ((i = 0; i < ${#files[@]}; i += 30)); do upload "${files[@]:i:30}"; done
+          (cd repo && dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -9kf Packages)
+          upload repo/Packages repo/Packages.gz
+          # Remove suite packages from earlier runs.
+          (grep '^sa4c-.*\.deb$' old.txt || true) | while read -r name; do
+            [ -f "debs/$name" ] || gh release delete-asset "$TAG" "$name" -y
+          done
