@@ -29,7 +29,7 @@ Consequence: not publishable on Google Play with this setting — distribute via
 
 ```kotlin
 val zip = BootstrapVerifier.downloadVerified(
-    baseUrl = "https://raw.githubusercontent.com/SA4C-Hacking-Lab/SA4C-REPO/pub",   // = REPO_URL in config/sa4c.conf
+    baseUrl = "https://github.com/SA4C-Hacking-Lab/SA4C-PACKAGES/releases/download/apt-aarch64",
     expectedAppPackage = context.packageName,
     abi = Build.SUPPORTED_ABIS[0],
     dest = File(context.cacheDir, "bootstrap.zip"),

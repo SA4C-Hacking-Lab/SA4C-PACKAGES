@@ -268,8 +268,13 @@ jobs:
         continue-on-error: true
         run: |
           cd tp
-          files=$(ls output/*.deb output/bootstrap-aarch64.zip 2>/dev/null)
-          tar -cf "$GITHUB_WORKSPACE/built-packages.tar" $files
+          files=()
+          shopt -s nullglob
+          for f in output/*.deb output/bootstrap-aarch64.zip; do
+            [[ -f $f ]] && files+=("$f")
+          done
+          ((${#files[@]})) || { echo "Nothing was produced to back up."; exit 0; }
+          tar -cf "$GITHUB_WORKSPACE/built-packages.tar" "${files[@]}"
 
       - name: Keep the backup
         continue-on-error: true
@@ -282,6 +287,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          BOOTSTRAP_EC_PRIVATE_KEY: ${{ secrets.BOOTSTRAP_EC_PRIVATE_KEY }}
         run: |
           mkdir repo && cd repo
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "apt repository (aarch64)" --notes "Built by CI" --latest=false
@@ -301,7 +307,7 @@ jobs:
             upload "$archive"
             size=$(stat -c '%s' "$archive")
             sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
-            python3 - "$size" "$sha256" > bootstrap-manifest.json <<'PY'
+            python3 - "$size" "$sha256" > manifest.json <<'PY'
           import json, sys
           size, sha256 = sys.argv[1], sys.argv[2]
           print(json.dumps({
@@ -313,9 +319,22 @@ jobs:
               }]
           }, separators=(",", ":")))
           PY
+            cp manifest.json bootstrap-manifest.json
+            if [ -n "$BOOTSTRAP_EC_PRIVATE_KEY" ]; then
+              printf '%s' "$BOOTSTRAP_EC_PRIVATE_KEY" > bootstrap-ec.pem
+              openssl dgst -sha256 -sign bootstrap-ec.pem manifest.json | base64 -w0 > manifest.sig
+              upload manifest.json manifest.sig
+              echo "Uploaded signed bootstrap manifest."
+            else
+              echo "::warning::BOOTSTRAP_EC_PRIVATE_KEY is not set; publishing an unsigned SHA-256 manifest."
+              gh release view "$TAG" --json assets -q '.assets[].name' |
+                grep -Fxq manifest.sig && gh release delete-asset "$TAG" manifest.sig -y
+            fi
             upload bootstrap-manifest.json
           fi
-          mkdir new && cp ../tp/output/*.deb new/
+          mkdir new
+          shopt -s nullglob
+          for f in ../tp/output/*.deb; do cp "$f" new/; done
           for f in new/*.deb; do
             # GitHub renames unusual characters in asset names, so the index must not contain them.
             n=$(basename "$f" | sed 's/[^A-Za-z0-9._-]/./g')

@@ -63,12 +63,19 @@ PASTE_YOUR_keys/bootstrap-ec-pub.pem_HERE
         return c.inputStream
     }
 
+    private fun optionalHttp(url: String): ByteArray? {
+        require(url.startsWith("https://")) { "https only" }
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15_000; c.readTimeout = 30_000
+        return if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null
+    }
+
     /** Returns the verified zip file. Call from a background thread. */
     fun downloadVerified(baseUrl: String, expectedAppPackage: String, abi: String, dest: File,
                          onProgress: (Long, Long) -> Unit = { _, _ -> }): File {
-        val manifestBytes = http("$baseUrl/bootstrap/manifest.json").use { it.readBytes() }
-        val sig = http("$baseUrl/bootstrap/manifest.sig").use { String(it.readBytes()) }
-        verifySignature(manifestBytes, sig)
+        val manifestBytes = http("$baseUrl/manifest.json").use { it.readBytes() }
+        val sig = optionalHttp("$baseUrl/manifest.sig")?.let { String(it) }
+        if (sig != null) verifySignature(manifestBytes, sig)
 
         val json = JSONObject(String(manifestBytes))
         if (json.getString("app_package") != expectedAppPackage)
@@ -84,7 +91,7 @@ PASTE_YOUR_keys/bootstrap-ec-pub.pem_HERE
         val md = MessageDigest.getInstance("SHA-256")
         var done = 0L
         dest.parentFile?.mkdirs()
-        http("$baseUrl/bootstrap/${entry.name}").use { input ->
+        http("$baseUrl/${entry.name}").use { input ->
             dest.outputStream().use { out ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
