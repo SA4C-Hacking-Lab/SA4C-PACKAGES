@@ -284,13 +284,6 @@ jobs:
           ((${#files[@]})) || { echo "Nothing was produced to back up."; exit 0; }
           tar -cf "$GITHUB_WORKSPACE/built-packages.tar" "${files[@]}"
 
-      - name: Keep the backup
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: built-packages
-          path: built-packages.tar
-
       - name: Publish apt repository
         env:
           GH_TOKEN: ${{ github.token }}
