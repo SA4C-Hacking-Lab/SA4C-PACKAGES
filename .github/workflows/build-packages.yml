@@ -8,7 +8,7 @@ on:
       packages:
         description: 'Packages to build, in order of priority. Clear the box only to rebuild the base bootstrap.'
         required: false
-        default: 'zsh nodejs-lts rust ffmpeg'
+        default: 'zsh rust ffmpeg'
 
 permissions:
   contents: write
@@ -73,6 +73,23 @@ jobs:
           done
           echo "::warning::nano source unreachable - building the bootstrap without nano"
           sed -i '/PACKAGES+=("nano")/d' scripts/build-bootstraps.sh
+
+      # zsh.org moves a release to pub/old/ when a newer one appears, which makes the recipe's link 404.
+      # The recipe's SHA256 still has to match, whichever address answers.
+      - name: Use a reachable zsh source
+        working-directory: tp
+        run: |
+          v=$(sed -n 's/^TERMUX_PKG_VERSION="\?\([^"]*\)"\?$/\1/p' packages/zsh/build.sh)
+          for url in "https://www.zsh.org/pub/old/zsh-$v.tar.xz" \
+                     "https://downloads.sourceforge.net/project/zsh/zsh/$v/zsh-$v.tar.xz" \
+                     "https://www.zsh.org/pub/zsh-$v.tar.xz"; do
+            if curl -fsSL --max-time 90 -o /dev/null "$url"; then
+              sed -i "s|^TERMUX_PKG_SRCURL=.*|TERMUX_PKG_SRCURL=$url|" packages/zsh/build.sh
+              echo "zsh source: $url"
+              exit 0
+            fi
+          done
+          echo "::warning::zsh source unreachable"
 
       # Not termux's scripts/free-space.sh: it deletes containerd's blob store, and then
       # "docker pull" on current runners fails with "blob not found".
