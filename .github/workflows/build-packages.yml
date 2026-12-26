@@ -58,6 +58,14 @@ jobs:
           # upstream passes an unset variable to the second stage
           sed -i 's|add_termux_bootstrap_second_stage_files "$package_arch"|add_termux_bootstrap_second_stage_files "$TERMUX_ARCH"|' scripts/build-bootstraps.sh
 
+      # The pinned libsrt 1.5.7 checksum no longer matches GitHub's tag archive. The new archive was
+      # compared with git tag v1.5.7 (commit 899348d8): same files.
+      - name: Update the libsrt source checksum
+        working-directory: tp
+        run: |
+          sed -i 's/fee6aee6b4933f01ba8b7e18d5d9e4896ad604053fdad2ac55df4a4f1561f30a/017cd1e437ef2073a4dd10ddf7b55e86bc3d6ebac0393d13bd22f6a57055d32b/' packages/libsrt/build.sh
+          grep -q 017cd1e437ef2073a4dd10ddf7b55e86bc3d6ebac0393d13bd22f6a57055d32b packages/libsrt/build.sh
+
       # nano-editor.org often times out from GitHub runners. Take the same tarball from a GNU
       # mirror (the recipe's SHA256 still has to match); with no mirror, leave nano out.
       - name: Use a reachable nano source
