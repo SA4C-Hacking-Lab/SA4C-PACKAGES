@@ -73,6 +73,7 @@ impl Screen {
 
     pub fn flush<W: Write>(&mut self, out: &mut W, cursor: Option<(usize, usize)>) -> std::io::Result<()> {
         queue!(out, BeginSynchronizedUpdate, Hide)?;
+        if self.force { queue!(out, SetAttribute(Attribute::Reset), crossterm::terminal::Clear(crossterm::terminal::ClearType::All))?; }
         let mut cur: Option<Style> = None;
         for y in 0..self.h {
             let row = y * self.w;

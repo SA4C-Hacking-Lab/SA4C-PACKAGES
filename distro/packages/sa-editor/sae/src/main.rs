@@ -75,12 +75,16 @@ fn main() {
 
     if terminal::enable_raw_mode().is_err() { eprintln!("sae: stdin/stdout must be a terminal"); std::process::exit(1); }
     let mut out = stdout();
-    let _ = execute!(out, EnterAlternateScreen, EnableBracketedPaste);
+    let _ = execute!(out, EnterAlternateScreen, terminal::DisableLineWrap, EnableBracketedPaste);
     if cfg.mouse { let _ = execute!(out, EnableMouseCapture); }
 
     let mut sc = screen::Screen::new(w as usize, h as usize);
     let mut dirty = true;
     loop {
+        // The phone keyboard and app banners resize the terminal quickly; never draw at an old size.
+        if let Ok((w, h)) = terminal::size() {
+            if (w as usize, h as usize) != (ed.w, ed.h) { ed.handle_event(Event::Resize(w, h)); dirty = true; }
+        }
         if dirty {
             let cursor = ed.draw(&mut sc);
             if sc.flush(&mut out, cursor).is_err() { break; }
@@ -103,7 +107,7 @@ fn main() {
 
 fn restore() {
     let mut out = stdout();
-    let _ = execute!(out, DisableMouseCapture, DisableBracketedPaste, LeaveAlternateScreen, crossterm::cursor::Show);
+    let _ = execute!(out, DisableMouseCapture, DisableBracketedPaste, terminal::EnableLineWrap, LeaveAlternateScreen, crossterm::cursor::Show);
     let _ = terminal::disable_raw_mode();
     let _ = out.flush();
 }
