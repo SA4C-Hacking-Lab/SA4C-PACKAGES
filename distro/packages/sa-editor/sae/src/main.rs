@@ -2,6 +2,7 @@ mod buffer;
 mod config;
 mod editor;
 mod screen;
+mod suggest;
 mod syntax;
 mod theme;
 mod ui;

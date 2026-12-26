@@ -117,7 +117,7 @@ pub struct Editor {
     pub msg: Option<(String, Instant, bool)>, pub sidebar: Sidebar, pub clip: String, pub clip_line: bool,
     pub last_find: String, pub find_regex: bool, pub w: usize, pub h: usize, pub quit: bool, pub branch: Option<String>,
     pub layout: Layout, pub follow: bool, pub tab_hits: Vec<(usize, usize, usize)>, pub hl_search: bool,
-    comp: Option<Comp>, mouse_down: bool, last_autosave: Instant, last_mtime_check: Instant, pub cwd: PathBuf,
+    comp: Option<Comp>, pub suggest: Option<crate::suggest::Suggest>, mouse_down: bool, last_autosave: Instant, last_mtime_check: Instant, pub cwd: PathBuf,
 }
 
 impl Editor {
@@ -141,7 +141,7 @@ impl Editor {
             bufs: vec![Buffer::empty()], cur: 0, cfg, theme, themes, keymap: HashMap::new(), prompt: None, picker: None,
             msg: None, sidebar: Sidebar { visible: false, focus: false, entries: Vec::new(), sel: 0, scroll: 0, expanded: HashSet::new(), root: cwd.clone() },
             clip: String::new(), clip_line: false, last_find: String::new(), find_regex: false, w, h, quit: false, branch: util::git_branch(&cwd),
-            layout: Layout::default(), follow: true, tab_hits: Vec::new(), hl_search: false, comp: None, mouse_down: false,
+            layout: Layout::default(), follow: true, tab_hits: Vec::new(), hl_search: false, comp: None, suggest: None, mouse_down: false,
             last_autosave: Instant::now(), last_mtime_check: Instant::now(), cwd,
         };
         ed.rebuild_keymap();
@@ -1638,12 +1638,17 @@ impl Editor {
         if self.prompt.is_some() { self.prompt_key(k); return; }
         if self.picker.is_some() { self.picker_key(k); return; }
         if self.sidebar.visible && self.sidebar.focus { self.sidebar_key(k); return; }
+        if self.suggest_key(&k) { return; }
         let chord = chord_of(&k);
-        if let Some(cmd) = self.keymap.get(&chord).cloned() { self.run(&cmd); return; }
+        if let Some(cmd) = self.keymap.get(&chord).cloned() {
+            self.run(&cmd);
+            if k.code == KeyCode::Backspace { self.update_suggest(); }
+            return;
+        }
         if let KeyCode::Char(c) = k.code {
             if !k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT) {
                 self.comp = None;
-                if !self.bi().extra.is_empty() { if !is_word(c) { self.b().break_group(); } self.multi_insert(&c.to_string()); } else { self.type_char(c); }
+                if !self.bi().extra.is_empty() { if !is_word(c) { self.b().break_group(); } self.multi_insert(&c.to_string()); } else { self.type_char(c); self.update_suggest(); }
             }
         }
     }

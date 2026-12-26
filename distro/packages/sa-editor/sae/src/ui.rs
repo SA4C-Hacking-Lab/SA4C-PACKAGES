@@ -23,6 +23,17 @@ impl Editor {
         self.draw_tabs(sc, &t);
         if self.layout.side_w > 0 { self.draw_sidebar(sc, &t); }
         let mut cursor = self.draw_text(sc, &t);
+        if let (Some(s), Some((cx, cy))) = (&self.suggest, cursor) {
+            let width = s.items.iter().map(|w| w.chars().count()).max().unwrap_or(0) + 2;
+            let x = cx.saturating_sub(self.bi().cursor.1 - s.start.1).min(sc.w.saturating_sub(width));
+            // Below the cursor, or above it near the bottom of the screen.
+            let top = if cy + s.items.len() < self.layout.status_y { cy + 1 } else { cy.saturating_sub(s.items.len()) };
+            for (i, word) in s.items.iter().enumerate() {
+                let st = if i == s.sel { Style::new(t.get("bg"), t.get("fg")).bold() } else { Style::new(t.get("fg"), t.get("gutter")) };
+                sc.fill(x, top + i, width, st);
+                sc.text(x + 1, top + i, word, st, width - 1);
+            }
+        }
         self.draw_status(sc, &t);
         let pc = self.draw_msg_line(sc, &t);
         if let Some(c) = self.draw_picker(sc, &t) { cursor = Some(c); }

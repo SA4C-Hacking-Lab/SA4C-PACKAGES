@@ -288,3 +288,14 @@ fn multi_cursor_renders_and_copy_paste() {
     t.press("ctrl-v");
     assert_eq!(t.text(), "ab ab ab\nab\nab\nab");
 }
+
+#[test]
+fn suggestions_accept_with_enter() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let mut e = crate::editor::Editor::new(crate::config::Config::default(), 80, 24);
+    e.bufs[0].lang = crate::syntax::detect(Some(std::path::Path::new("a.py")));
+    for c in "pri".chars() { e.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)); }
+    assert_eq!(e.suggest.as_ref().unwrap().items[0], "print");
+    e.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert_eq!(e.bufs[0].lines[0].iter().collect::<String>(), "print");
+}
