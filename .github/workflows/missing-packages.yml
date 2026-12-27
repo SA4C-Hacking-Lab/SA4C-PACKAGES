@@ -1,0 +1,29 @@
+name: Build missing SA4C packages
+# Once a day, starts the normal package build for one package that is not published yet.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 1 * * *'
+permissions:
+  contents: read
+  actions: write
+jobs:
+  pick:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WANTED: openjdk-17 gradle kotlin neovim nginx mariadb man proot-distro x11-repo tigervnc
+    steps:
+      - name: Dispatch one missing package
+        run: |
+          busy=$(gh run list --workflow build-packages.yml --limit 20 --json status -q '[.[] | select(.status != "completed")] | length')
+          [ "$busy" = 0 ] || { echo "A build is already running."; exit 0; }
+          curl -fsSL --retry 5 -o Packages "https://github.com/$GH_REPO/releases/download/apt-aarch64/Packages"
+          missing=()
+          for p in $WANTED; do grep -qx "Package: $p" Packages || missing+=("$p"); done
+          [ ${#missing[@]} -gt 0 ] || { echo "Nothing is missing."; exit 0; }
+          # Rotate, so one package that keeps failing does not block the others.
+          pick=${missing[$(( 10#$(date +%j) % ${#missing[@]} ))]}
+          echo "Missing: ${missing[*]}. Building: $pick"
+          gh workflow run build-packages.yml -f packages="$pick"
