@@ -3,12 +3,15 @@ name: Build SA4C native runtime packages
 # Builds the upstream package sources for this app's package name and publishes an apt repository in the
 # release "apt-aarch64". Empty "packages" builds the base bootstrap; do that first.
 on:
+  push:
+    branches: [main]
+    paths: [packages.txt]
   workflow_dispatch:
     inputs:
       packages:
-        description: 'Packages to build, in order of priority. Clear the box only to rebuild the base bootstrap.'
+        description: '"list" builds everything in packages.txt. Clear the box only to rebuild the base bootstrap.'
         required: false
-        default: 'zsh rust ffmpeg'
+        default: 'list'
 
 permissions:
   contents: write
@@ -21,12 +24,21 @@ env:
   APP_ID: com.sa4c.liton
   TERMUX_PACKAGES_REF: da55d720b5ea673214d613557aec1dcda70fa8f2
   TAG: apt-aarch64
+  # A push of packages.txt builds the list in that file.
+  PKGS: ${{ github.event_name == 'push' && 'list' || inputs.packages }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 298 # always under 5 hours
     steps:
+      - name: Fetch the package list
+        uses: actions/checkout@v4
+        with:
+          path: sa4c
+          sparse-checkout: packages.txt
+          sparse-checkout-cone-mode: false
+
       - name: Fetch termux-packages
         run: |
           git init tp && cd tp
@@ -99,6 +111,14 @@ jobs:
           done
           echo "::warning::zsh source unreachable"
 
+      # alsa-plugins 1.2.12 does not compile with the newer FFmpeg in this tree (AVCodec.sample_fmts
+      # is gone). It picks FFmpeg up automatically once FFmpeg is built, so turn those plugins off.
+      - name: Build alsa-plugins without its FFmpeg plugins
+        working-directory: tp
+        run: |
+          sed -i 's/^--disable-arcamav$/--disable-arcamav\n--disable-libav/' packages/alsa-plugins/build.sh
+          grep -qx -- '--disable-libav' packages/alsa-plugins/build.sh
+
       # Not termux's scripts/free-space.sh: it deletes containerd's blob store, and then
       # "docker pull" on current runners fails with "blob not found".
       - name: Free disk space
@@ -136,10 +156,14 @@ jobs:
         timeout-minutes: 250
         working-directory: tp
         env:
-          PACKAGES: ${{ inputs.packages }}
+          PACKAGES: ${{ env.PKGS }}
         run: |
           set -o pipefail
           exec > >(tee "$GITHUB_WORKSPACE/build.log") 2>&1
+          if [ "$PACKAGES" = list ]; then
+            PACKAGES=$(sed 's/#.*//' "$GITHUB_WORKSPACE/sa4c/packages.txt" | tr -s ' \t\r\n' ' ' | sed 's/^ //; s/ $//')
+            [ -n "$PACKAGES" ] || { echo "packages.txt is empty"; exit 1; }
+          fi
           if [ -z "$PACKAGES" ]; then
             build() { ./scripts/run-docker.sh ./scripts/build-bootstraps.sh --architectures aarch64 --add termux-services,tsu; }
             # Source mirrors time out now and then; a second pass keeps the packages already built.
@@ -182,7 +206,7 @@ jobs:
           fi
 
       - name: Rebrand app-private paths in bootstrap text payloads
-        if: ${{ inputs.packages == '' }}
+        if: ${{ env.PKGS == '' }}
         working-directory: tp
         run: |
           python3 - <<'PY'
@@ -219,7 +243,7 @@ jobs:
           PY
 
       - name: Validate SA4C bootstrap package identity
-        if: ${{ inputs.packages == '' }}
+        if: ${{ env.PKGS == '' }}
         working-directory: tp
         run: |
           test -s output/bootstrap-aarch64.zip || { echo "::error::Bootstrap archive was not produced."; exit 1; }
@@ -350,7 +374,7 @@ jobs:
           upload Packages Packages.gz
 
       - name: Trigger APK build in the app repository (optional)
-        if: ${{ inputs.packages == '' }}
+        if: ${{ env.PKGS == '' }}
         env:
           APP_DISPATCH_TOKEN: ${{ secrets.APP_DISPATCH_TOKEN }}
           APP_REPO: SA4C-Hacking-Lab/SA4C-TERMINAL

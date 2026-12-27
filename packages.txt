@@ -1,0 +1,10 @@
+# One package per line. Add a new name at the bottom; uploading this file starts the build.
+openjdk-17
+gradle
+kotlin
+neovim
+nginx
+mariadb
+mandoc
+proot-distro
+tigervnc
