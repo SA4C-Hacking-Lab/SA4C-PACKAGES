@@ -36,6 +36,20 @@ confirm() {
 }
 
 # ---------- mirrors & apt wrapper -------------------------------------------
+# Real root-Linux apt repos (Kali/Debian/Ubuntu) ship .deb packages whose maintainer scripts
+# expect a genuine root user. dpkg refuses them here (no real root in this native prefix) with
+# "requested operation requires superuser privilege" -- warn at the point the mirror is added
+# rather than mid-install. Only SA4C-REPO (built by sa-core's own termux-packages pipeline) and
+# other such prefix-aware repos work here; Kali's real repo is still fine from inside `kali sh`.
+warn_if_rootfs_repo() {
+  case "$1" in
+    *kali.download*|*kali.org*|*deb.debian.org*|*ftp.debian.org*|*archive.ubuntu.com*|*security.ubuntu.com*|*/kali-rolling*)
+      warn "this looks like a real Kali/Debian/Ubuntu repo. Its packages expect actual root and" ;
+      warn "will fail with 'requires superuser privilege' outside the Kali/Debian proot. Use" ;
+      warn "'kali sh -c \"apt-get install ...\"' for real Kali packages instead." ;;
+  esac
+}
+
 mirror_urls() { grep -Ev '^[[:space:]]*(#|$)' "$SA_ETC/mirrors.list" 2>/dev/null | awk '{print $2}'; }
 current_mirror() { sed -nE 's/^deb (\[[^]]*\] )?([^ ]+).*/\2/p' "$SOURCES_LIST" 2>/dev/null | head -n1; }
 set_mirror() {
@@ -234,9 +248,11 @@ cmd_mirrors() {
       [[ -n ${1:-} ]] || die "usage: sa mirrors set <name|url>"
       local url; url="$(awk -v n="$1" '$1==n {print $2}' "$SA_ETC/mirrors.list")"
       [[ -n $url ]] || url="$1"
+      warn_if_rootfs_repo "$url"
       set_mirror "$url"; ok "mirror: $url"; apt_run update ;;
     add)
       [[ -n ${2:-} ]] || die "usage: sa mirrors add <name> <url>"
+      warn_if_rootfs_repo "$2"
       mkdir -p "$SA_ETC"; echo "$1 $2" >> "$SA_ETC/mirrors.list"; ok "added $1" ;;
     fastest|test)
       local best="" bt=999 name url t
