@@ -7,6 +7,7 @@
 - **Syntax highlighting:** Rust, Python, JS/TS, C/C++, Java, Kotlin, Go, Shell, Make, JSON, TOML, YAML, Markdown, HTML/XML, CSS, SQL
 - **৫টি থিম** (sa-dark, sa-light, nord, monokai, solarized-dark) + নিজের থিম (`~/.config/sae/themes/*.theme`)
 - **Command palette** (`Ctrl+K`), fuzzy quick-open (`Ctrl+P`), project search (`Alt+G`, `rg` থাকলে সেটা ব্যবহার করে)
+- **Live Run/Preview পেন** (`F6`, বা প্যালেট থেকে "Run/refresh live preview"): বর্তমান ফাইলের ভাষার জন্য উপযুক্ত ইন্টারপ্রেটার (Python, JS, TypeScript, Go, Bash — যেটা টার্মিনালে সত্যিই ইনস্টল করা আছে) চালিয়ে আউটপুট **সরাসরি পাশের একটা স্প্লিট প্যানে, লাইভ** দেখায় (`run_shell`-এর মতো আলাদা বাফারে নয়)। ইন্টারপ্রেটার না থাকলে স্পষ্ট করে বলে দেয় কী নেই। HTML/CSS-এর জন্য sae নিজে ব্রাউজার না হওয়ায় আসল রেন্ডার দেখাতে পারে না — তার বদলে ফাইলের ফোল্ডারে একটা ছোট static ফাইল-সার্ভার চালিয়ে URL দেখায়, সেটা ফোনের ব্রাউজারে খুলে দেখতে হয়। প্যানটা **রিসাইজ** (`Ctrl+Alt+←/→`, বা বর্ডার টেনে মাউস/টাচে), **বাম/ডান পাশে সরানো** (`Ctrl+Alt+M`) আর **বন্ধ করা** (`Ctrl+Alt+W`) যায়।
 - **একাধিক buffer + ট্যাব**, file explorer সাইডবার (`Ctrl+B`), মাউস/টাচ সাপোর্ট
 - **Soft wrap** (ফোনের সরু স্ক্রিনে কাজের), indent guides, bracket matching, auto-close pairs, auto-indent
 - Undo/redo (গ্রুপ করা), live find, replace all, smart-case, word completion (`Ctrl+N`)
@@ -32,8 +33,10 @@
 | Regex মোড টগল | Alt+R |
 | লাইন সরাও / ডুপ্লিকেট / মোছো | Alt+↑↓ / Alt+D / Ctrl+E |
 | বাফার বদল | Alt+←→ , Alt+1…9 |
+| Preview চালাও/রিফ্রেশ করো | F6 |
+| Preview রিসাইজ / সরাও / বন্ধ | Ctrl+Alt+←→ / Ctrl+Alt+M / Ctrl+Alt+W |
 
 ফোনের কীবোর্ডে Ctrl/Alt নেই: Termux-স্টাইল extra-keys সারির `CTRL`/`ALT` ব্যবহার করুন, অথবা শুধু প্যালেট (`F1`/ট্যাপ করে) থেকে সব কমান্ড চালান। `sae --keys` পুরো তালিকা দেখায়।
 
 ## এখনো নেই (সৎ তালিকা)
-code folding, split view, LSP/autocomplete popup (শুধু word-completion), minimap, integrated terminal। Regex সার্চ লাইন-ভিত্তিক (একাধিক লাইন জুড়ে প্যাটার্ন চলে না), আর multi-cursor শুধু এক-লাইনের সিলেকশন ও উপরের তালিকার কমান্ডে কাজ করে; অন্য কমান্ড (যেমন কমেন্ট টগল) চালালে বাড়তি কার্সর মুছে যায়। Git gutter সেভ/খোলার সময় রিফ্রেশ হয়, টাইপ করতে করতে নয়।
+code folding, LSP/autocomplete popup (শুধু word-completion), minimap, integrated শেল (F5/run_shell আছে, কিন্তু সেটা one-shot কমান্ড, ইন্টারেক্টিভ শেল না)। Preview প্যানটা একটাই, একসাথে একাধিক প্যান বা আলাদা ফ্লোটিং উইন্ডোতে ছড়ানো যায় না — শুধু বাম/ডান পাশে সরানো ও ছোট-বড় করা যায়। Rust/C/C++/Java-র মতো compile-first ভাষার জন্য এখনো কোনো runner নেই (বিল্ড-স্টেপ দরকার বলে)। HTML/CSS প্রিভিউ আসল রেন্ডার না, শুধু একটা লোকাল সার্ভার + URL। Regex সার্চ লাইন-ভিত্তিক (একাধিক লাইন জুড়ে প্যাটার্ন চলে না), আর multi-cursor শুধু এক-লাইনের সিলেকশন ও উপরের তালিকার কমান্ডে কাজ করে; অন্য কমান্ড (যেমন কমেন্ট টগল) চালালে বাড়তি কার্সর মুছে যায়। Git gutter সেভ/খোলার সময় রিফ্রেশ হয়, টাইপ করতে করতে নয়।

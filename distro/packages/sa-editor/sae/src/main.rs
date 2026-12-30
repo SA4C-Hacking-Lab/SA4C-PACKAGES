@@ -1,6 +1,7 @@
 mod buffer;
 mod config;
 mod editor;
+mod preview;
 mod screen;
 mod suggest;
 mod syntax;
@@ -85,6 +86,7 @@ fn main() {
         if let Ok((w, h)) = terminal::size() {
             if (w as usize, h as usize) != (ed.w, ed.h) { ed.handle_event(Event::Resize(w, h)); dirty = true; }
         }
+        if ed.preview.poll() { dirty = true; }
         if dirty {
             let cursor = ed.draw(&mut sc);
             if sc.flush(&mut out, cursor).is_err() { break; }
@@ -102,6 +104,7 @@ fn main() {
             Err(_) => break,
         }
     }
+    ed.preview.stop(); // never leave a preview server/script running in the background after quitting
     restore();
 }
 

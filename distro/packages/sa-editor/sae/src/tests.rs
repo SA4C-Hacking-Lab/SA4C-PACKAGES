@@ -290,6 +290,58 @@ fn multi_cursor_renders_and_copy_paste() {
 }
 
 #[test]
+fn preview_runs_python_and_streams_output() {
+    let dir = std::env::temp_dir().join(format!("sae_preview_test_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("hello.py");
+    std::fs::write(&path, "print('hello from preview')\n").unwrap();
+
+    let mut t = T::new(100, 24);
+    t.ed.open_path(&path, None);
+    assert!(crate::preview::which("python3") || crate::preview::which("python"), "test needs python3/python on PATH");
+
+    t.press("f6");
+    assert!(t.ed.preview.visible, "F6 should open the preview pane");
+    t.ed.relayout();
+    assert!(t.ed.layout.preview_w > 0, "preview pane should take up real width once visible");
+    assert!(t.ed.layout.text_w < t.ed.w, "editor text width should shrink to make room for the pane");
+
+    // The child streams through background threads; give it a moment to finish and be polled.
+    let mut saw_output = false;
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        t.ed.preview.poll();
+        if t.ed.preview.lines.iter().any(|l| l.contains("hello from preview")) { saw_output = true; break; }
+    }
+    assert!(saw_output, "expected the script's stdout in the preview pane, got: {:?}", t.ed.preview.lines);
+    for _ in 0..20 { std::thread::sleep(std::time::Duration::from_millis(20)); if t.ed.preview.poll() {} if !t.ed.preview.alive() { break; } }
+    assert!(!t.ed.preview.alive(), "a `print` script should exit quickly on its own");
+    assert!(t.ed.preview.lines.iter().any(|l| l.starts_with("[exit")), "should record the exit code once the process ends");
+
+    t.press("ctrl-alt-w");
+    assert!(!t.ed.preview.visible, "ctrl-alt-w should close the pane");
+    t.ed.relayout();
+    assert_eq!(t.ed.layout.preview_w, 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn preview_reports_missing_interpreter_honestly() {
+    let mut t = T::new(100, 24);
+    let dir = std::env::temp_dir().join(format!("sae_preview_test_missing_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("hello.rs");
+    std::fs::write(&path, "fn main() {}\n").unwrap();
+    t.ed.open_path(&path, None);
+    t.press("f6");
+    // Rust needs a build step sae doesn't drive yet — it should say so rather than pretend to run it.
+    assert!(!t.ed.preview.visible, "no runner for rust yet, so the pane should not open");
+    assert!(t.ed.msg.as_ref().map(|m| m.0.contains("no preview runner")).unwrap_or(false), "msg: {:?}", t.ed.msg);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn suggestions_accept_with_enter() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let mut e = crate::editor::Editor::new(crate::config::Config::default(), 80, 24);

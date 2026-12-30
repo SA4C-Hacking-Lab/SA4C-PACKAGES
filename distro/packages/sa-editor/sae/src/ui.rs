@@ -22,6 +22,7 @@ impl Editor {
         sc.clear(Style::new(t.get("fg"), t.get("bg")));
         self.draw_tabs(sc, &t);
         if self.layout.side_w > 0 { self.draw_sidebar(sc, &t); }
+        if self.layout.preview_w > 0 { self.draw_preview(sc, &t); }
         let mut cursor = self.draw_text(sc, &t);
         if let (Some(s), Some((cx, cy))) = (&self.suggest, cursor) {
             let width = s.items.iter().map(|w| w.chars().count()).max().unwrap_or(0) + 2;
@@ -81,6 +82,32 @@ impl Editor {
             sc.fill(0, l.main_y + yy, l.side_w, st);
             let label = format!("{}{}{}", "  ".repeat(e.depth), if e.is_dir { if e.expanded { "▾ " } else { "▸ " } } else { "  " }, e.name);
             sc.text(0, l.main_y + yy, &label, if is_cur { st.bold() } else { st }, l.side_w);
+        }
+    }
+
+    /// The live run/preview pane: a title bar (● while the process is still running, ○ once it
+    /// exits) over a scrollback of its merged stdout/stderr, same visual language as the sidebar.
+    fn draw_preview(&mut self, sc: &mut Screen, t: &Theme) {
+        let l = self.layout;
+        let bg = Style::new(t.get("fg"), t.get("sidebar_bg"));
+        for y in 0..l.main_h { sc.fill(l.preview_x, l.main_y + y, l.preview_w, bg); }
+        let border_x = if self.preview.on_left { l.preview_x + l.preview_w } else { l.preview_x.saturating_sub(1) };
+        for y in 0..l.main_h + 2 { sc.put(border_x, l.main_y + y, '│', Style::new(t.get("gutter"), t.get("bg"))); }
+
+        let title_st = Style::new(t.get("status_fg"), t.get("status_bg")).bold();
+        sc.fill(l.preview_x, l.main_y, l.preview_w, title_st);
+        let busy = if self.preview.alive() { "● " } else { "○ " };
+        sc.text(l.preview_x, l.main_y, &format!("{busy}{}", self.preview.title), title_st, l.preview_w);
+
+        let h = l.main_h.saturating_sub(1);
+        let n = self.preview.lines.len();
+        if self.preview.follow { self.preview.scroll = n.saturating_sub(h); }
+        self.preview.scroll = self.preview.scroll.min(n.saturating_sub(1));
+        for yy in 0..h {
+            let i = self.preview.scroll + yy;
+            let Some(line) = self.preview.lines.get(i) else { break };
+            let st = Style::new(if line.starts_with("! ") { t.get("error") } else { t.get("fg") }, t.get("sidebar_bg"));
+            sc.text(l.preview_x, l.main_y + 1 + yy, line, st, l.preview_w);
         }
     }
 

@@ -107,7 +107,10 @@ pub struct TreeEntry { pub path: PathBuf, pub name: String, pub depth: usize, pu
 pub struct Sidebar { pub visible: bool, pub focus: bool, pub entries: Vec<TreeEntry>, pub sel: usize, pub scroll: usize, pub expanded: HashSet<PathBuf>, pub root: PathBuf }
 
 #[derive(Default, Clone, Copy)]
-pub struct Layout { pub main_y: usize, pub main_h: usize, pub side_w: usize, pub gutter_w: usize, pub text_x: usize, pub text_w: usize, pub status_y: usize, pub msg_y: usize }
+pub struct Layout {
+    pub main_y: usize, pub main_h: usize, pub side_w: usize, pub gutter_w: usize, pub text_x: usize, pub text_w: usize,
+    pub status_y: usize, pub msg_y: usize, pub preview_x: usize, pub preview_w: usize,
+}
 
 struct Comp { start: Pos, end: Pos, cands: Vec<String>, idx: usize }
 
@@ -118,6 +121,7 @@ pub struct Editor {
     pub last_find: String, pub find_regex: bool, pub w: usize, pub h: usize, pub quit: bool, pub branch: Option<String>,
     pub layout: Layout, pub follow: bool, pub tab_hits: Vec<(usize, usize, usize)>, pub hl_search: bool,
     comp: Option<Comp>, pub suggest: Option<crate::suggest::Suggest>, mouse_down: bool, last_autosave: Instant, last_mtime_check: Instant, pub cwd: PathBuf,
+    pub preview: crate::preview::Preview, preview_drag: bool,
 }
 
 impl Editor {
@@ -143,6 +147,7 @@ impl Editor {
             clip: String::new(), clip_line: false, last_find: String::new(), find_regex: false, w, h, quit: false, branch: util::git_branch(&cwd),
             layout: Layout::default(), follow: true, tab_hits: Vec::new(), hl_search: false, comp: None, suggest: None, mouse_down: false,
             last_autosave: Instant::now(), last_mtime_check: Instant::now(), cwd,
+            preview: crate::preview::Preview::default(), preview_drag: false,
         };
         ed.rebuild_keymap();
         let c = ed.cfg.clone();
@@ -182,13 +187,24 @@ impl Editor {
         let (w, h) = (self.w, self.h);
         let side_w = if self.sidebar.visible { self.cfg.sidebar_width.min(w / 2) } else { 0 };
         let sep = if side_w > 0 { 1 } else { 0 };
+        // The preview pane is capped so the editor text itself always keeps a usable minimum
+        // width (important on a phone-width terminal) — it can shrink to fit, never grow past it.
+        let available = w.saturating_sub(side_w + sep);
+        let preview_w = if self.preview.visible { self.preview.width.min(available.saturating_sub(20)) } else { 0 };
+        let sep_p = if preview_w > 0 { 1 } else { 0 };
         let n = self.bi().lines.len();
         let digits = n.max(1).to_string().len().max(2);
         let gutter = (if self.cfg.line_numbers == LineNum::Off { 0 } else { digits + 1 }) + (if self.cfg.git_gutter { 1 } else { 0 });
-        let text_x = side_w + sep + gutter;
+        let (text_x, text_w, preview_x) = if preview_w > 0 && self.preview.on_left {
+            let tx = side_w + sep + preview_w + sep_p + gutter;
+            (tx, w.saturating_sub(tx).max(4), side_w + sep)
+        } else {
+            let tx = side_w + sep + gutter;
+            (tx, w.saturating_sub(tx + preview_w + sep_p).max(4), w.saturating_sub(preview_w))
+        };
         self.layout = Layout {
-            main_y: 1, main_h: h.saturating_sub(3).max(1), side_w, gutter_w: gutter, text_x,
-            text_w: w.saturating_sub(text_x).max(4), status_y: h.saturating_sub(2), msg_y: h.saturating_sub(1),
+            main_y: 1, main_h: h.saturating_sub(3).max(1), side_w, gutter_w: gutter, text_x, text_w,
+            status_y: h.saturating_sub(2), msg_y: h.saturating_sub(1), preview_x, preview_w,
         };
     }
 
@@ -1308,6 +1324,43 @@ impl Editor {
         }
     }
 
+    /// Runs (or re-runs) the current buffer's file with whichever interpreter sae finds installed
+    /// for its language, streaming output live into the side preview pane. HTML/CSS have no
+    /// in-terminal renderer, so those start a tiny static file server instead and print its URL —
+    /// open that in a real browser to see the page; sae itself only shows the server's log.
+    fn run_preview(&mut self) {
+        let lang = self.bi().lang.name;
+        let Some(path) = self.bi().path.clone() else { self.err("save the file first — preview needs a real path"); return };
+        let cwd = path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.cwd.clone());
+        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("index.html").to_string();
+
+        if crate::preview::is_web(lang) {
+            let candidates = crate::preview::web_server_candidates();
+            let Some(server) = crate::preview::find(candidates) else {
+                self.err(format!("no static file server found (needs one of: {})", candidates.join(", ")));
+                return;
+            };
+            let port = 8000 + (std::process::id() % 1000) as u16;
+            self.preview.start(server, &["-m".to_string(), "http.server".to_string(), port.to_string()], &cwd, format!("serving {}", cwd.display()));
+            self.preview.lines.push(format!("→ open http://127.0.0.1:{port}/{file_name} in a browser (sae itself only shows this server's log, it can't render HTML)"));
+        } else {
+            let Some(candidates) = crate::preview::runner_for(lang) else {
+                self.err(format!("no preview runner for '{lang}' yet (supported: python, javascript, typescript, go, shell, html, css)"));
+                return;
+            };
+            let Some(bin) = crate::preview::find(candidates) else {
+                self.err(format!("none of these are installed: {}", candidates.join(", ")));
+                return;
+            };
+            let file = path.display().to_string();
+            let args = if bin == "go" { vec!["run".to_string(), file] } else { vec![file] };
+            self.preview.start(bin, &args, &cwd, format!("{bin} {file_name}"));
+        }
+        self.preview.visible = true;
+        if self.preview.width == 0 { self.preview.width = (self.w / 3).clamp(18, 56); }
+        self.relayout();
+    }
+
     // ------------------------------------------------------------ picker
     pub fn list_files(&self) -> Vec<String> {
         let mut out = Vec::new();
@@ -1585,6 +1638,11 @@ impl Editor {
             "toggle_guides" => self.cfg.indent_guides = !self.cfg.indent_guides,
             "command_palette" => self.open_picker(PickKind::Command),
             "run_shell" => self.open_prompt(PromptKind::Shell, "Run: ", ""),
+            "run_preview" => self.run_preview(),
+            "close_preview" => { self.preview.stop(); self.preview.visible = false; self.relayout(); }
+            "preview_grow" => { self.preview.width = (self.preview.width + 4).min(self.w); self.relayout(); }
+            "preview_shrink" => { self.preview.width = self.preview.width.saturating_sub(4).max(12); self.relayout(); }
+            "preview_move" => { self.preview.on_left = !self.preview.on_left; self.relayout(); }
             "git_refresh" => {
                 if let Some(p) = self.bi().path.clone() { let n = self.bi().lines.len(); let m = util::git_marks(&p, n); self.b().git = m; }
                 self.branch = util::git_branch(&self.cwd); self.say("git refreshed");
@@ -1700,29 +1758,46 @@ impl Editor {
             return;
         }
         let l = self.layout;
+        // The single column just outside the preview pane, on whichever side it's docked —
+        // dragging it resizes the pane, same idea as dragging a split-view divider.
+        let on_border = l.preview_w > 0 && y >= l.main_y && y < l.main_y + l.main_h
+            && ((!self.preview.on_left && x + 1 == l.preview_x) || (self.preview.on_left && x == l.preview_x + l.preview_w));
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 if y == 0 {
                     if let Some(&(_, _, i)) = self.tab_hits.iter().find(|h| x >= h.0 && x < h.1) { self.cur = i; self.follow = true; }
+                } else if on_border {
+                    self.preview_drag = true;
                 } else if x < l.side_w && y >= l.main_y && y < l.main_y + l.main_h {
                     let i = self.sidebar.scroll + (y - l.main_y);
                     if i < self.sidebar.entries.len() { self.sidebar.sel = i; self.sidebar.focus = true; self.sidebar_activate(); }
+                } else if l.preview_w > 0 && x >= l.preview_x && x < l.preview_x + l.preview_w && y >= l.main_y && y < l.main_y + l.main_h {
+                    // Clicking inside the pane just moves focus there for scrolling; it has no cursor of its own.
                 } else if x >= l.text_x && y >= l.main_y && y < l.main_y + l.main_h {
                     self.sidebar.focus = false;
                     let p = self.pos_at(x, y);
                     self.set_cursor(p, false); self.sync_want(); self.mouse_down = true; self.follow = true;
                 }
             }
+            MouseEventKind::Drag(MouseButton::Left) if self.preview_drag => {
+                let new_w = if self.preview.on_left { x.saturating_sub(l.side_w + if l.side_w > 0 { 1 } else { 0 }) } else { self.w.saturating_sub(x) };
+                self.preview.width = new_w.clamp(12, self.w);
+                self.relayout();
+            }
             MouseEventKind::Drag(MouseButton::Left) if self.mouse_down => {
                 let y2 = y.clamp(l.main_y, l.main_y + l.main_h - 1);
                 let p = self.pos_at(x.max(l.text_x), y2);
                 self.set_cursor(p, true); self.sync_want(); self.follow = true;
             }
-            MouseEventKind::Up(_) => self.mouse_down = false,
+            MouseEventKind::Up(_) => { self.mouse_down = false; self.preview_drag = false; }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                 if x < l.side_w { 
                     let n = self.sidebar.entries.len();
                     if m.kind == MouseEventKind::ScrollUp { self.sidebar.scroll = self.sidebar.scroll.saturating_sub(3); } else { self.sidebar.scroll = (self.sidebar.scroll + 3).min(n.saturating_sub(1)); }
+                } else if l.preview_w > 0 && x >= l.preview_x && x < l.preview_x + l.preview_w {
+                    let n = self.preview.lines.len();
+                    if m.kind == MouseEventKind::ScrollUp { self.preview.follow = false; self.preview.scroll = self.preview.scroll.saturating_sub(3); }
+                    else { self.preview.scroll = (self.preview.scroll + 3).min(n.saturating_sub(1)); }
                 } else {
                     self.follow = false;
                     self.scroll_view(if m.kind == MouseEventKind::ScrollUp { -3 } else { 3 });
