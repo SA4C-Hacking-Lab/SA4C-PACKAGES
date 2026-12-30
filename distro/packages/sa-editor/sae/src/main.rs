@@ -104,7 +104,7 @@ fn main() {
             Err(_) => break,
         }
     }
-    ed.preview.stop(); // never leave a preview server/script running in the background after quitting
+    ed.preview.stop_blocking(); // never leave a preview server/script running in the background after quitting
     restore();
 }
 

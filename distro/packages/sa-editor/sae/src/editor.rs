@@ -121,7 +121,7 @@ pub struct Editor {
     pub last_find: String, pub find_regex: bool, pub w: usize, pub h: usize, pub quit: bool, pub branch: Option<String>,
     pub layout: Layout, pub follow: bool, pub tab_hits: Vec<(usize, usize, usize)>, pub hl_search: bool,
     comp: Option<Comp>, pub suggest: Option<crate::suggest::Suggest>, mouse_down: bool, last_autosave: Instant, last_mtime_check: Instant, pub cwd: PathBuf,
-    pub preview: crate::preview::Preview, preview_drag: bool,
+    pub preview: crate::preview::Preview, preview_drag: bool, pub preview_auto: bool, preview_last_count: usize,
 }
 
 impl Editor {
@@ -147,7 +147,7 @@ impl Editor {
             clip: String::new(), clip_line: false, last_find: String::new(), find_regex: false, w, h, quit: false, branch: util::git_branch(&cwd),
             layout: Layout::default(), follow: true, tab_hits: Vec::new(), hl_search: false, comp: None, suggest: None, mouse_down: false,
             last_autosave: Instant::now(), last_mtime_check: Instant::now(), cwd,
-            preview: crate::preview::Preview::default(), preview_drag: false,
+            preview: crate::preview::Preview::default(), preview_drag: false, preview_auto: false, preview_last_count: 0,
         };
         ed.rebuild_keymap();
         let c = ed.cfg.clone();
@@ -1329,8 +1329,13 @@ impl Editor {
     /// in-terminal renderer, so those start a tiny static file server instead and print its URL —
     /// open that in a real browser to see the page; sae itself only shows the server's log.
     fn run_preview(&mut self) {
+        self.preview_last_count = self.bi().edit_count();
         let lang = self.bi().lang.name;
         let Some(path) = self.bi().path.clone() else { self.err("save the file first — preview needs a real path"); return };
+        // The interpreter reads the file from disk, not from sae's in-memory buffer — without this,
+        // unsaved edits (or a buffer that was never saved at all) make it run stale or missing
+        // content and fail with a confusing "can't open file" from the interpreter itself.
+        if self.bi().modified { self.save(); if self.bi().modified { return; } }
         let cwd = path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.cwd.clone());
         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("index.html").to_string();
 
@@ -1639,7 +1644,12 @@ impl Editor {
             "command_palette" => self.open_picker(PickKind::Command),
             "run_shell" => self.open_prompt(PromptKind::Shell, "Run: ", ""),
             "run_preview" => self.run_preview(),
-            "close_preview" => { self.preview.stop(); self.preview.visible = false; self.relayout(); }
+            "toggle_live_preview" => {
+                self.preview_auto = !self.preview_auto;
+                if self.preview_auto { self.run_preview(); self.say("live preview on — it will re-run as you type and pause"); }
+                else { self.preview.stop(); self.preview.visible = false; self.relayout(); self.say("live preview off"); }
+            }
+            "close_preview" => { self.preview.stop(); self.preview.visible = false; self.preview_auto = false; self.relayout(); }
             "preview_grow" => { self.preview.width = (self.preview.width + 4).min(self.w); self.relayout(); }
             "preview_shrink" => { self.preview.width = self.preview.width.saturating_sub(4).max(12); self.relayout(); }
             "preview_move" => { self.preview.on_left = !self.preview.on_left; self.relayout(); }
@@ -1879,6 +1889,22 @@ impl Editor {
                         let c = self.bi().clamp(cur); self.b().cursor = c; self.b().anchor = None;
                         self.say("reloaded: changed on disk");
                     }
+                }
+            }
+        }
+        // Live preview: `tick()` only runs once the event loop has been idle for a moment, so by
+        // construction this only fires after the person has actually paused typing — no separate
+        // debounce timer needed. Re-running a web server on every pause would race its own
+        // kill-in-background with rebinding the same port, so for HTML/CSS we just save the file
+        // (the server already reads it fresh on each request); other languages get a real re-run.
+        if self.preview_auto {
+            let n = self.bi().edit_count();
+            if n != self.preview_last_count {
+                self.preview_last_count = n;
+                if crate::preview::is_web(self.bi().lang.name) && self.preview.alive() {
+                    if self.bi().modified { self.save(); }
+                } else {
+                    self.run_preview();
                 }
             }
         }

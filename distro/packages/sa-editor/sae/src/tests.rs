@@ -327,6 +327,82 @@ fn preview_runs_python_and_streams_output() {
 }
 
 #[test]
+fn preview_autosaves_unsaved_edits_first() {
+    // Reproduces the real bug report: type into a buffer, run preview *without* saving first.
+    // Previously this spawned python3 against whatever (or nothing) was already on disk and it
+    // failed with "can't open file" / exit 2 — the fix is to save before running.
+    let dir = std::env::temp_dir().join(format!("sae_preview_autosave_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("l.py");
+    std::fs::write(&path, "").unwrap(); // starts empty on disk, like a freshly-created file
+    assert!(crate::preview::which("python3") || crate::preview::which("python"));
+
+    let mut t = T::new(100, 24);
+    t.ed.open_path(&path, None);
+    t.type_str("print(10)\n");
+    assert!(t.ed.bi().modified, "typing should leave the buffer unsaved, like in the report");
+
+    t.press("f6");
+    assert!(!t.ed.bi().modified, "run_preview should have auto-saved before running");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "print(10)\n");
+
+    let mut saw_output = false;
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        t.ed.preview.poll();
+        if t.ed.preview.lines.iter().any(|l| l.contains('1') && l.contains('0')) { saw_output = true; break; }
+    }
+    assert!(saw_output, "expected '10' printed, got: {:?}", t.ed.preview.lines);
+    assert!(!t.ed.preview.lines.iter().any(|l| l.starts_with("! ")), "should not have failed: {:?}", t.ed.preview.lines);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_preview_reruns_automatically_after_a_pause_in_typing() {
+    let dir = std::env::temp_dir().join(format!("sae_live_preview_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("l.py");
+    std::fs::write(&path, "").unwrap();
+    assert!(crate::preview::which("python3") || crate::preview::which("python"));
+
+    let mut t = T::new(100, 24);
+    t.ed.open_path(&path, None);
+    t.press("ctrl-alt-l"); // turn live preview on — should run once immediately, even with an empty file
+    assert!(t.ed.preview_auto);
+    assert!(t.ed.preview.visible);
+
+    // Simulate "half-finished code": a syntax error should show up in the pane, no key needed.
+    // ("(" auto-pairs to "()", so "1+" lands *inside* it — "print(1+)" is still invalid syntax.)
+    t.type_str("print(1+");
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        t.ed.preview.poll();
+        t.ed.tick();
+        if t.ed.preview.lines.iter().any(|l| l.contains("SyntaxError") || l.contains("[exit")) { break; }
+    }
+    assert!(t.ed.preview.lines.iter().any(|l| l.starts_with("! ")), "half-written code should show an error, got: {:?}", t.ed.preview.lines);
+
+    // Finish the expression (the "+2" lands right before the auto-paired ")", no closing keystroke
+    // needed) and move past it — the next idle pause should re-run and succeed, no key press for it.
+    t.type_str("2");
+    t.press("end");
+    let mut saw_ok = false;
+    for _ in 0..50 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        t.ed.preview.poll();
+        t.ed.tick();
+        if t.ed.preview.lines.iter().any(|l| l.trim() == "3") { saw_ok = true; break; }
+    }
+    assert!(saw_ok, "expected a clean re-run once the statement was completed, got: {:?}", t.ed.preview.lines);
+
+    t.press("ctrl-alt-l"); // turn it back off
+    assert!(!t.ed.preview_auto);
+    assert!(!t.ed.preview.visible);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn preview_reports_missing_interpreter_honestly() {
     let mut t = T::new(100, 24);
     let dir = std::env::temp_dir().join(format!("sae_preview_test_missing_{}", std::process::id()));

@@ -147,7 +147,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("toggle_wrap", "Toggle soft wrap"), ("cycle_line_numbers", "Cycle line numbers (abs/rel/off)"),
     ("theme_picker", "Choose color theme"), ("toggle_guides", "Toggle indent guides"),
     ("command_palette", "Command palette"), ("run_shell", "Run shell command → output buffer"),
-    ("run_preview", "Run/refresh live preview (needs the language's interpreter installed)"),
+    ("run_preview", "Run/refresh live preview once (needs the language's interpreter installed)"),
+    ("toggle_live_preview", "Toggle live preview: auto re-run as you type and pause"),
     ("close_preview", "Close the preview pane"), ("preview_grow", "Preview pane: widen"), ("preview_shrink", "Preview pane: narrow"),
     ("preview_move", "Preview pane: move to the other side"),
     ("git_refresh", "Refresh git gutter"), ("reload_config", "Reload config & themes"), ("help", "Show keybindings"),
@@ -170,7 +171,7 @@ pub fn default_keys() -> Vec<(String, String)> {
         ("backspace","backspace"),("ctrl-h","backspace"),("delete","delete"),("enter","newline"),
         ("alt-backspace","delete_word_back"),("ctrl-backspace","delete_word_back"),("alt-delete","delete_word_forward"),
         ("alt-z","toggle_wrap"),("f5","run_shell"),("alt-g","find_in_files"),("ctrl-shift-f","find_in_files"),("esc","escape"),
-        ("f6","run_preview"),("ctrl-alt-w","close_preview"),("ctrl-alt-left","preview_shrink"),("ctrl-alt-right","preview_grow"),("ctrl-alt-m","preview_move"),
+        ("f6","run_preview"),("ctrl-alt-l","toggle_live_preview"),("ctrl-alt-w","close_preview"),("ctrl-alt-left","preview_shrink"),("ctrl-alt-right","preview_grow"),("ctrl-alt-m","preview_move"),
     ] { v.push((k.to_string(), c.to_string())); }
     for i in 1..=9 { v.push((format!("alt-{i}"), format!("goto_buffer_{i}"))); }
     v

@@ -227,6 +227,11 @@ impl Buffer {
 
     pub fn break_group(&mut self) { self.group = self.group.wrapping_add(1); }
 
+    /// Bumps on every actual text change (insert or delete), unlike `group` which only bumps at
+    /// edit-group boundaries — a cheap "has anything changed since I last looked" counter, used to
+    /// debounce live preview without diffing the buffer itself.
+    pub fn edit_count(&self) -> usize { self.undo.len() }
+
     pub fn undo(&mut self) -> Option<Pos> {
         let g = self.undo.last()?.group;
         let mut cur = None;

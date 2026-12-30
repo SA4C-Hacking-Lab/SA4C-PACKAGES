@@ -97,7 +97,8 @@ impl Editor {
         let title_st = Style::new(t.get("status_fg"), t.get("status_bg")).bold();
         sc.fill(l.preview_x, l.main_y, l.preview_w, title_st);
         let busy = if self.preview.alive() { "● " } else { "○ " };
-        sc.text(l.preview_x, l.main_y, &format!("{busy}{}", self.preview.title), title_st, l.preview_w);
+        let live = if self.preview_auto { "LIVE " } else { "" };
+        sc.text(l.preview_x, l.main_y, &format!("{live}{busy}{}", self.preview.title), title_st, l.preview_w);
 
         let h = l.main_h.saturating_sub(1);
         let n = self.preview.lines.len();

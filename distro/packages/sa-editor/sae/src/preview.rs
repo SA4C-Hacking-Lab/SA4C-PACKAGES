@@ -67,7 +67,19 @@ impl Default for Preview {
 impl Preview {
     pub fn alive(&self) -> bool { self.child.is_some() }
 
+    /// Kills and reaps the current process, if any — off the calling thread, so stopping (or
+    /// restarting) a preview never makes the editor itself pause while waiting for the old
+    /// process to actually die (it normally does so instantly, but a loaded phone can be slow).
     pub fn stop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            thread::spawn(move || { let _ = c.kill(); let _ = c.wait(); });
+        }
+        self.shared = None;
+    }
+
+    /// Same, but waits on this thread — only for the editor's own shutdown path, where there's no
+    /// later moment left for a background thread to finish the kill before the process exits.
+    pub fn stop_blocking(&mut self) {
         if let Some(c) = self.child.as_mut() { let _ = c.kill(); let _ = c.wait(); }
         self.child = None;
         self.shared = None;
