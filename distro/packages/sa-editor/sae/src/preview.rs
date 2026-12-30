@@ -41,6 +41,23 @@ pub fn find(candidates: &[&'static str]) -> Option<&'static str> {
     candidates.iter().copied().find(|c| which(c))
 }
 
+/// Program output as plain text: no colour codes, tabs or carriage returns.
+pub fn clean(s: &str) -> String {
+    let s = s.trim_end_matches('\r');
+    let s = s.rsplit('\r').next().unwrap_or(s);
+    let mut out = String::new();
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\x1b' => if it.next() == Some('[') { while let Some(x) = it.next() { if ('@'..='~').contains(&x) { break; } } },
+            '\t' => { let n = 4 - out.chars().count() % 4; out.extend(std::iter::repeat(' ').take(n)); }
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// One running (or just-finished) preview process and the output streamed in from it so far.
 pub struct Preview {
     pub visible: bool,

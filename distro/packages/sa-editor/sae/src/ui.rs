@@ -100,14 +100,26 @@ impl Editor {
         let live = if self.preview_auto { "LIVE " } else { "" };
         sc.text(l.preview_x, l.main_y, &format!("{live}{busy}{}", self.preview.title), title_st, l.preview_w);
 
+        // Wrap long lines, so a narrow phone pane still shows the whole URL / message.
+        let mut rows: Vec<(String, bool)> = Vec::new();
+        for line in &self.preview.lines {
+            let chars: Vec<char> = crate::preview::clean(line).chars().collect();
+            let err = line.starts_with("! ");
+            if chars.is_empty() { rows.push((String::new(), err)); }
+            let mut i = 0;
+            while i < chars.len() {
+                let (mut j, mut w) = (i, 0);
+                while j < chars.len() && (w + char_w(chars[j], w, 4) <= l.preview_w || j == i) { w += char_w(chars[j], w, 4); j += 1; }
+                rows.push((chars[i..j].iter().collect(), err));
+                i = j;
+            }
+        }
         let h = l.main_h.saturating_sub(1);
-        let n = self.preview.lines.len();
+        let n = rows.len();
         if self.preview.follow { self.preview.scroll = n.saturating_sub(h); }
         self.preview.scroll = self.preview.scroll.min(n.saturating_sub(1));
-        for yy in 0..h {
-            let i = self.preview.scroll + yy;
-            let Some(line) = self.preview.lines.get(i) else { break };
-            let st = Style::new(if line.starts_with("! ") { t.get("error") } else { t.get("fg") }, t.get("sidebar_bg"));
+        for (yy, (line, err)) in rows.iter().skip(self.preview.scroll).take(h).enumerate() {
+            let st = Style::new(if *err { t.get("error") } else { t.get("fg") }, t.get("sidebar_bg"));
             sc.text(l.preview_x, l.main_y + 1 + yy, line, st, l.preview_w);
         }
     }

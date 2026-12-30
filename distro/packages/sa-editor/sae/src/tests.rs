@@ -427,3 +427,41 @@ fn suggestions_accept_with_enter() {
     e.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     assert_eq!(e.bufs[0].lines[0].iter().collect::<String>(), "print");
 }
+
+fn typed(name: &str, keys: &[&str]) -> String {
+    let mut e = crate::editor::Editor::new(crate::config::Config::default(), 80, 24);
+    e.bufs[0].lang = crate::syntax::detect(Some(std::path::Path::new(name)));
+    for k in keys {
+        if k.len() > 1 && ["tab", "enter"].contains(k) { e.handle_key(key(k)); }
+        else { for c in k.chars() { e.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)); } }
+    }
+    e.bufs[0].lines.iter().map(|l| l.iter().collect::<String>()).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn html_tags_close_expand_and_indent() {
+    assert_eq!(typed("a.html", &["<h1>", "hi"]), "<h1>hi</h1>");
+    assert_eq!(typed("a.html", &["h1", "tab", "x"]), "<h1>x</h1>");
+    assert_eq!(typed("a.html", &["di", "tab", "x"]), "<div>x</div>");
+    assert_eq!(typed("a.html", &["<div>", "enter", "x"]), "<div>\n    x\n</div>");
+    assert_eq!(typed("a.html", &["<br>"]), "<br>");
+    assert_eq!(typed("a.html", &["if (i<n && x>"]), "if (i<n && x>)");
+    assert!(typed("a.html", &["!", "tab", "x"]).contains("<body>\n    x\n</body>"));
+    assert_eq!(crate::markup::unclosed("<div><p>a</p><br>").as_deref(), Some("div"));
+}
+
+#[test]
+fn shell_blocks_indent() {
+    assert_eq!(typed("a.sh", &["if true; then", "enter", "x"]), "if true; then\n    x");
+}
+
+#[test]
+fn resize_forces_repaint_and_control_chars_never_reach_the_terminal() {
+    let mut e = crate::editor::Editor::new(crate::config::Config::default(), 40, 12);
+    e.handle_event(Event::Resize(40, 12));
+    assert!(e.repaint);
+    let mut sc = Screen::new(10, 1);
+    sc.put(0, 0, '\x1b', crate::screen::Style::new(crossterm::style::Color::Reset, crossterm::style::Color::Reset));
+    assert!(!sc.text_of_row(0).contains('\x1b'));
+    assert_eq!(crate::preview::clean("\x1b[31ma\tb\x1b[0m\r"), "a   b");
+}

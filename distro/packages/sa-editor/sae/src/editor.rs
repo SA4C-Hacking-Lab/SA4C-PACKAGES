@@ -121,7 +121,7 @@ pub struct Editor {
     pub last_find: String, pub find_regex: bool, pub w: usize, pub h: usize, pub quit: bool, pub branch: Option<String>,
     pub layout: Layout, pub follow: bool, pub tab_hits: Vec<(usize, usize, usize)>, pub hl_search: bool,
     comp: Option<Comp>, pub suggest: Option<crate::suggest::Suggest>, mouse_down: bool, last_autosave: Instant, last_mtime_check: Instant, pub cwd: PathBuf,
-    pub preview: crate::preview::Preview, preview_drag: bool, pub preview_auto: bool, preview_last_count: usize,
+    pub preview: crate::preview::Preview, preview_drag: bool, pub preview_auto: bool, pub repaint: bool, preview_last_count: usize,
 }
 
 impl Editor {
@@ -147,7 +147,7 @@ impl Editor {
             clip: String::new(), clip_line: false, last_find: String::new(), find_regex: false, w, h, quit: false, branch: util::git_branch(&cwd),
             layout: Layout::default(), follow: true, tab_hits: Vec::new(), hl_search: false, comp: None, suggest: None, mouse_down: false,
             last_autosave: Instant::now(), last_mtime_check: Instant::now(), cwd,
-            preview: crate::preview::Preview::default(), preview_drag: false, preview_auto: false, preview_last_count: 0,
+            preview: crate::preview::Preview::default(), preview_drag: false, preview_auto: false, repaint: false, preview_last_count: 0,
         };
         ed.rebuild_keymap();
         let c = ed.cfg.clone();
@@ -374,6 +374,7 @@ impl Editor {
         let next = line.get(col).copied();
         let prev = if col > 0 { line.get(col - 1).copied() } else { None };
         let lang = self.bi().lang.name;
+        if self.markup_type(c) { return; }
         if self.cfg.auto_pairs {
             let close = match c { '(' => Some(')'), '[' => Some(']'), '{' => Some('}'), '"' => Some('"'), '\'' => Some('\''), '`' => Some('`'), _ => None };
             let is_quote = matches!(c, '"' | '\'' | '`');
@@ -418,10 +419,14 @@ impl Editor {
         let prev = if c > 0 { Some(line[c - 1]) } else { None };
         let next = line.get(c).copied();
         let lang = self.bi().lang.name;
-        let opener = self.cfg.auto_indent && (matches!(prev, Some('{') | Some('[') | Some('(')) || (prev == Some(':') && matches!(lang, "python" | "yaml")));
+        let head: String = line[..c].iter().collect();
+        let tag_open = lang == "html" && prev == Some('>') && crate::markup::opened_tag(&head[..head.len() - 1], true).is_some();
+        let shell_block = lang == "shell" && matches!(head.split_whitespace().last(), Some("then" | "do" | "else"));
+        let opener = self.cfg.auto_indent && (matches!(prev, Some('{') | Some('[') | Some('(')) || (prev == Some(':') && matches!(lang, "python" | "yaml")) || tag_open || shell_block);
         let unit = self.indent_unit();
         let pos = self.bi().cursor;
-        let closer_match = matches!((prev, next), (Some('{'), Some('}')) | (Some('['), Some(']')) | (Some('('), Some(')')));
+        let closer_match = matches!((prev, next), (Some('{'), Some('}')) | (Some('['), Some(']')) | (Some('('), Some(')')))
+            || (tag_open && next == Some('<') && line.get(c + 1) == Some(&'/'));
         if opener && closer_match {
             let text = format!("\n{indent}{unit}\n{indent}");
             self.b().insert(pos, &text);
@@ -525,6 +530,7 @@ impl Editor {
 
     fn tab(&mut self) {
         if let Some((s, e)) = self.bi().selection() { if s.0 != e.0 { self.indent_rows(); return; } }
+        if self.expand_tag() { return; }
         self.delete_selection();
         let tw = self.bi().tab_width;
         if self.bi().expand_tab {
@@ -1328,7 +1334,7 @@ impl Editor {
     /// for its language, streaming output live into the side preview pane. HTML/CSS have no
     /// in-terminal renderer, so those start a tiny static file server instead and print its URL —
     /// open that in a real browser to see the page; sae itself only shows the server's log.
-    fn run_preview(&mut self) {
+    fn run_preview(&mut self, open_page: bool) {
         self.preview_last_count = self.bi().edit_count();
         let lang = self.bi().lang.name;
         let Some(path) = self.bi().path.clone() else { self.err("save the file first — preview needs a real path"); return };
@@ -1346,8 +1352,20 @@ impl Editor {
                 return;
             };
             let port = 8000 + (std::process::id() % 1000) as u16;
-            self.preview.start(server, &["-m".to_string(), "http.server".to_string(), port.to_string()], &cwd, format!("serving {}", cwd.display()));
-            self.preview.lines.push(format!("→ open http://127.0.0.1:{port}/{file_name} in a browser (sae itself only shows this server's log, it can't render HTML)"));
+            // Loopback only: without --bind the folder is visible to everyone on the same Wi-Fi.
+            let args: Vec<String> = ["-m", "http.server", "--bind", "127.0.0.1"].iter().map(|s| s.to_string()).chain([port.to_string()]).collect();
+            self.preview.start(server, &args, &cwd, format!("serving {}", cwd.display()));
+            let page = if lang == "css" { "index.html".to_string() } else { file_name };
+            self.preview.lines = vec![format!("http://127.0.0.1:{port}/{page}"), "F6: view page · link: browser (JS/CSS)".to_string()];
+            // Render inside SA4C TERMINAL itself when its HTML viewer is there.
+            let target = cwd.join(&page);
+            if open_page && !cfg!(test) && target.is_file() && crate::preview::which("sa4c-html") {
+                match std::process::Command::new("sa4c-html").arg(&target).output() {
+                    Ok(o) if o.status.success() => self.say("opened in SA4C HTML preview"),
+                    Ok(o) => self.err(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                    Err(e) => self.err(format!("sa4c-html: {e}")),
+                }
+            }
         } else {
             let Some(candidates) = crate::preview::runner_for(lang) else {
                 self.err(format!("no preview runner for '{lang}' yet (supported: python, javascript, typescript, go, shell, html, css)"));
@@ -1643,10 +1661,10 @@ impl Editor {
             "toggle_guides" => self.cfg.indent_guides = !self.cfg.indent_guides,
             "command_palette" => self.open_picker(PickKind::Command),
             "run_shell" => self.open_prompt(PromptKind::Shell, "Run: ", ""),
-            "run_preview" => self.run_preview(),
+            "run_preview" => self.run_preview(true),
             "toggle_live_preview" => {
                 self.preview_auto = !self.preview_auto;
-                if self.preview_auto { self.run_preview(); self.say("live preview on — it will re-run as you type and pause"); }
+                if self.preview_auto { self.run_preview(false); self.say("live preview on — it will re-run as you type and pause"); }
                 else { self.preview.stop(); self.preview.visible = false; self.relayout(); self.say("live preview off"); }
             }
             "close_preview" => { self.preview.stop(); self.preview.visible = false; self.preview_auto = false; self.relayout(); }
@@ -1687,6 +1705,7 @@ impl Editor {
 
     // ------------------------------------------------------------ input
     pub fn handle_event(&mut self, ev: Event) {
+        if matches!(ev, Event::Resize(..)) { self.repaint = true; }
         self.relayout();
         match ev {
             Event::Resize(w, h) => { self.w = w as usize; self.h = h as usize; self.relayout(); }
@@ -1805,7 +1824,7 @@ impl Editor {
                     let n = self.sidebar.entries.len();
                     if m.kind == MouseEventKind::ScrollUp { self.sidebar.scroll = self.sidebar.scroll.saturating_sub(3); } else { self.sidebar.scroll = (self.sidebar.scroll + 3).min(n.saturating_sub(1)); }
                 } else if l.preview_w > 0 && x >= l.preview_x && x < l.preview_x + l.preview_w {
-                    let n = self.preview.lines.len();
+                    let n = self.preview.lines.iter().map(|x| 1 + x.len() / self.layout.preview_w.max(1)).sum::<usize>();
                     if m.kind == MouseEventKind::ScrollUp { self.preview.follow = false; self.preview.scroll = self.preview.scroll.saturating_sub(3); }
                     else { self.preview.scroll = (self.preview.scroll + 3).min(n.saturating_sub(1)); }
                 } else {
@@ -1904,7 +1923,7 @@ impl Editor {
                 if crate::preview::is_web(self.bi().lang.name) && self.preview.alive() {
                     if self.bi().modified { self.save(); }
                 } else {
-                    self.run_preview();
+                    self.run_preview(false);
                 }
             }
         }

@@ -1,6 +1,7 @@
 mod buffer;
 mod config;
 mod editor;
+mod markup;
 mod preview;
 mod screen;
 mod suggest;
@@ -89,6 +90,7 @@ fn main() {
         if ed.preview.poll() { dirty = true; }
         if dirty {
             let cursor = ed.draw(&mut sc);
+            if std::mem::take(&mut ed.repaint) { sc.invalidate(); }
             if sc.flush(&mut out, cursor).is_err() { break; }
             dirty = false;
         }

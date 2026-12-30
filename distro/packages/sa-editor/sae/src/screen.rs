@@ -28,12 +28,16 @@ impl Screen {
         Screen { w, h, cells: vec![blank; w * h], prev: vec![blank; w * h], force: true }
     }
     pub fn resize(&mut self, w: usize, h: usize) { *self = Screen::new(w, h); }
+    /// Forget what is believed to be on screen: the next flush repaints everything.
+    pub fn invalidate(&mut self) { self.force = true; }
     pub fn clear(&mut self, st: Style) {
         let c = Cell { ch: ' ', w: 1, comb: ['\0'; 2], st };
         for x in self.cells.iter_mut() { *x = c; }
     }
     pub fn put(&mut self, x: usize, y: usize, ch: char, st: Style) -> usize {
         if y >= self.h || x >= self.w { return 0; }
+        // A raw tab / CR / ESC would move the real cursor and wreck the whole screen.
+        let ch = if ch.is_control() { ' ' } else { ch };
         let cw = UnicodeWidthChar::width(ch).unwrap_or(1);
         if cw == 0 {
             if x > 0 {
@@ -88,9 +92,12 @@ impl Screen {
             if x0 > 0 && self.cells[row + x0].w == 0 { x0 -= 1; }
             queue!(out, MoveTo(x0 as u16, y as u16))?;
             let mut x = x0;
+            let mut moved = false;
             while x <= last && x < self.w {
                 let c = self.cells[row + x];
                 if c.w == 0 { x += 1; continue; }
+                if moved { queue!(out, MoveTo(x as u16, y as u16))?; }
+                moved = !c.ch.is_ascii() || c.comb[0] != '\0';
                 if cur != Some(c.st) {
                     queue!(out, SetAttribute(Attribute::Reset), SetForegroundColor(c.st.fg), SetBackgroundColor(c.st.bg))?;
                     if c.st.bold { queue!(out, SetAttribute(Attribute::Bold))?; }

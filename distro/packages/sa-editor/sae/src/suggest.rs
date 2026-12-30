@@ -68,6 +68,7 @@ impl Editor {
                 let typed = self.bi().cursor.1 - s.start.1;
                 let rest: String = s.items[s.sel].chars().skip(typed).collect();
                 self.insert_text(&rest);
+                if k.code == KeyCode::Tab { self.expand_tag(); }
                 return true;
             }
             _ => return false,
