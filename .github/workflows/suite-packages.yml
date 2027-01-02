@@ -40,18 +40,30 @@ jobs:
               xargs -r -P 8 -I{} curl -sSfL --retry 5 -o repo/{} "https://github.com/$GH_REPO/releases/download/$TAG/{}"
           fi
           cp debs/*.deb repo/
-          upload() {
-            for try in 1 2 3 4 5; do
-              gh release upload "$TAG" "$@" --clobber && return 0
-              sleep $((try * 30))
+          # GitHub limits how fast assets can be changed (about 500 writes an hour).
+          # Wait long enough for the limit to reset instead of giving up.
+          retry() {
+            for wait in 60 120 300 600 900 900 900 900; do
+              "$@" && return 0
+              echo "::warning::GitHub refused, waiting ${wait}s"
+              sleep "$wait"
             done
-            return 1
+            "$@"
           }
+          upload() { retry gh release upload "$TAG" "$@" --clobber; }
           # Remove the previous suite first, so that the release never holds two copies (limit: 1000 files).
-          { grep '^sa4c-.*\.deb$' old.txt || true; } | while read -r name; do
-            gh release delete-asset "$TAG" "$name" -y
-          done
+          # Deleting by asset id costs one request each.
+          rid=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .id)
+          gh api --paginate "repos/$GH_REPO/releases/$rid/assets?per_page=100" \
+            --jq '.[] | select(.name | test("^sa4c-.*[.]deb$")) | .id' > stale.txt
+          while read -r id; do
+            retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$id" < /dev/null
+            sleep 1
+          done < stale.txt
           files=(debs/*.deb)
-          for ((i = 0; i < ${#files[@]}; i += 30)); do upload "${files[@]:i:30}"; done
+          for ((i = 0; i < ${#files[@]}; i += 30)); do
+            upload "${files[@]:i:30}"
+            sleep 30
+          done
           (cd repo && dpkg-scanpackages --multiversion . /dev/null > Packages && gzip -9kf Packages)
           upload repo/Packages repo/Packages.gz

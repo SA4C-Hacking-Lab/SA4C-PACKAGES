@@ -13,7 +13,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      WANTED: openjdk-17 gradle kotlin neovim nginx mariadb man proot-distro x11-repo tigervnc
+      WANTED: openjdk-17 gradle kotlin neovim nginx mariadb mandoc proot-distro x11-repo tigervnc
     steps:
       - name: Dispatch one missing package
         run: |
